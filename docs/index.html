@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small Agents Improve a Gene Finder</title>
+<style>
+/* Field report in the style of the kbswarm series: a 700px reading column with centred kicker, title and standfirst,
+   a metadata strip, numbered sections, and wide figures with centred captions. Blue = agents, grey = fixed programs.
+   Model size is ordinal, so 0.8B / 4B / 9B are three steps of one blue ramp (validated light and dark). */
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --surface: #f6f6f5; --surface2: #ededeb; --line: rgba(0,0,0,.1);
+  --text: rgba(0,0,0,.86); --text2: rgba(0,0,0,.58); --head: #111;
+  --accent: #257de0; --accent-bg: #eef5fd; --accent-row: #cce3fd; --accent-text: #1b64be;
+  --m1: #6aabf1; --m2: #2370cd; --m3: #0e3d7e; --ref: #b9b9b6; --grid: rgba(0,0,0,.08); --axis: rgba(0,0,0,.22);
+  --bar2: #9a9a97;
+  --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --d-ink: #1a1a1a; --d-mut: #6b6b6b; --d-box: #f3f3f2; --d-line: #b9b9b6;
+  --d-acc: #257de0; --d-accbg: #eef5fd; --d-acctext: #1b64be;
+  --shadow: 0 6px 24px rgba(0,0,0,.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #0f1115; --surface: #181b20; --surface2: #20242a; --line: rgba(255,255,255,.14);
+    --text: rgba(255,255,255,.88); --text2: rgba(255,255,255,.62); --head: #fff; --accent: #338ced; --accent-bg: #15202f; --accent-row: #1c3456; --accent-text: #84b9f3;
+    --m1: #1757ac; --m2: #338ced; --m3: #9dc8f7; --ref: #666; --grid: rgba(255,255,255,.08); --axis: rgba(255,255,255,.25); --bar2: #7d7d7a;
+    --d-ink: #ececec; --d-mut: #a0a0a0; --d-box: #1f2227; --d-line: #555; --d-accbg: #15202f; --d-acctext: #84b9f3; --shadow: 0 6px 24px rgba(0,0,0,.5); }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0f1115; --surface: #181b20; --surface2: #20242a; --line: rgba(255,255,255,.14);
+  --text: rgba(255,255,255,.88); --text2: rgba(255,255,255,.62); --head: #fff; --accent: #338ced; --accent-bg: #15202f; --accent-row: #1c3456; --accent-text: #84b9f3;
+  --m1: #1757ac; --m2: #338ced; --m3: #9dc8f7; --ref: #666; --grid: rgba(255,255,255,.08); --axis: rgba(255,255,255,.25); --bar2: #7d7d7a;
+  --d-ink: #ececec; --d-mut: #a0a0a0; --d-box: #1f2227; --d-line: #555; --d-accbg: #15202f; --d-acctext: #84b9f3; --shadow: 0 6px 24px rgba(0,0,0,.5); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.72 var(--sans); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+.page { max-width: 700px; margin: 0 auto; padding-block: 72px 96px;
+  padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+.wide { width: min(960px, 94vw); margin-left: 50%; transform: translateX(-50%); }
+.kicker { font: 600 11.5px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent-text); text-align: center; }
+h1 { font: 800 46px/1.08 var(--sans); letter-spacing: -.035em; color: var(--head); margin: 12px 0 14px; text-align: center; text-wrap: balance; }
+.sub { font-size: 19.5px; line-height: 1.5; color: var(--text2); margin: 0 auto 34px; text-align: center; max-width: 620px; }
+.meta { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 0 0 8px; }
+.meta > div { padding: 14px 16px; border-left: 1px solid var(--line); font-size: 14px; line-height: 1.5; min-width: 0; }
+.meta > div:first-child { border-left: 0; padding-left: 0; }
+.meta .k { display: block; font: 600 10.5px var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--text2); margin-bottom: 4px; }
+.badge { display: inline-block; font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent-text); background: var(--accent-bg); border: 1px solid var(--accent); padding: 1px 7px; border-radius: 4px; margin-bottom: 4px; }
+@media (max-width: 680px) { .meta { grid-template-columns: 1fr 1fr; } .meta > div:nth-child(3) { border-left: 0; padding-left: 0; } h1 { font-size: 36px; } }
+h2 { font: 750 26px/1.25 var(--sans); letter-spacing: -.02em; color: var(--head); margin: 60px 0 12px; text-wrap: balance; }
+h2::before { content: attr(data-n); display: block; font: 600 11px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent-text); margin-bottom: 6px; }
+p { margin: 0 0 16px; }
+b { color: var(--head); font-weight: 650; }
+i { font-style: italic; }
+code { font: 14px var(--mono); }
+ul, ol { padding-left: 22px; } li { margin: 7px 0; } li::marker { color: var(--text2); }
+.box { background: var(--surface); border-radius: 8px; padding: 18px 22px; margin: 30px 0; font-size: 16px; }
+.box > b:first-child { display: block; font: 600 11px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent-text); margin-bottom: 4px; }
+.box ul { margin: 0; padding-left: 18px; }
+.box .bl { font: 600 11px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--accent-text); margin: 14px 0 2px; }
+.concl p { font-size: 18px; line-height: 1.65; }
+.tscroll { overflow-x: auto; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font: 14.5px/1.45 var(--sans); margin: 16px 0 10px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+th { background: var(--surface); font: 600 10.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--text2); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { font-family: var(--mono); font-size: 13.5px; }
+tr.hl td { background: var(--accent-bg); font-weight: 650; color: var(--head); }
+td .sw { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 8px; }
+.tnote { font-size: 14px; color: var(--text2); }
+figure { margin: 30px 0; }
+figure.fig svg.diagram { width: 100%; height: auto; display: block; }
+figure.fig svg.diagram-m { display: none; }
+@media (max-width: 560px) { figure.fig svg.diagram:not(.diagram-m) { display: none; } figure.fig svg.diagram-m { display: block; } }
+figcaption { font: 14px/1.55 var(--sans); color: var(--text2); margin-top: 12px; text-align: center; }
+figcaption b { color: var(--head); }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 700px) { .panels { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--surface); border-radius: 8px; padding: 12px 12px 6px; position: relative; min-width: 0; }
+.panel .t { font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--head); padding: 0 4px 6px; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.panel .t span:last-child { color: var(--text2); font-weight: 500; letter-spacing: .08em; }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; font-size: 14px; color: var(--text2); margin: 0 0 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+.chart-host { width: 100%; min-width: 0; }
+.chart-host svg { display: block; overflow: visible; }
+.chart-host svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+svg text { font-family: var(--sans); fill: var(--text2); font-size: 12px; font-variant-numeric: tabular-nums; }
+svg .grid { stroke: var(--grid); stroke-width: 1; }
+svg .axis { stroke: var(--axis); stroke-width: 1; }
+svg .cross { stroke: var(--text2); stroke-width: 1; }
+svg .ref { stroke: var(--ref); stroke-width: 1.5; fill: none; }
+svg .leader { stroke: var(--axis); stroke-width: 1; }
+svg .lbl-v { fill: var(--head); font-weight: 600; }
+.tip { position: absolute; pointer-events: none; z-index: 5; min-width: 170px; max-width: 340px; text-align: left; background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 10px 12px; font-size: 13px; line-height: 1.45; }
+.tip .hd { color: var(--text2); font: 12px var(--mono); margin-bottom: 6px; }
+.tip .row { display: grid; grid-template-columns: 16px auto 1fr; gap: 8px; align-items: baseline; }
+.tip .row + .row { margin-top: 3px; }
+.tip .v { font-weight: 650; color: var(--head); font-variant-numeric: tabular-nums; }
+.tip .n { color: var(--text2); }
+.tip .k { width: 14px; height: 3px; border-radius: 2px; align-self: center; }
+.tip .sub { color: var(--text2); font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+/* Figure 1: what counts as a match */
+.cases { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .cases { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.case { background: var(--surface); border-radius: 8px; padding: 12px 12px 10px; min-width: 0; }
+.case .ct { font: 600 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--head); margin-bottom: 8px; }
+.case svg { width: 100%; height: auto; display: block; overflow: visible; }
+.case svg .tl { font: 600 8.5px var(--mono); letter-spacing: .12em; fill: var(--text2); }
+.case svg .tn { font: 9.5px var(--sans); fill: var(--text2); }
+.case svg .dna { stroke: var(--line); stroke-width: 1.5; }
+.case svg .g-real { fill: var(--ref); }
+.case svg .g-pred { fill: var(--accent); }
+.case .cv { font-size: 13px; line-height: 1.45; color: var(--text2); margin-top: 8px; }
+.case .cv b { font-weight: 650; }
+/* Figure 4: one sideways-scrolling line chart per model; x = merge number, y = score */
+.mcharts { display: flex; flex-direction: column; gap: 14px; }
+.mpanel { background: var(--surface); border-radius: 8px; padding: 14px 14px 8px; position: relative; min-width: 0; }
+.mpanel .t { font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--head); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mpanel .t i { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+.mpanel .s { font-size: 13px; color: var(--text2); margin: 4px 0 8px; line-height: 1.5; }
+.mpanel .lg { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--text2); margin-bottom: 4px; }
+.mpanel .lg span { display: inline-flex; align-items: center; gap: 7px; }
+.mpanel .lg i { width: 16px; height: 3px; border-radius: 2px; display: inline-block; }
+.mwrap { display: grid; grid-template-columns: 42px minmax(0, 1fr); }
+.mwrap > svg { display: block; }
+.mscroll { overflow-x: auto; overflow-y: hidden; min-width: 0; scrollbar-width: thin; }
+.mscroll svg { display: block; }
+.mscroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.mhint { font: 11px var(--mono); color: var(--text2); text-align: right; min-height: 14px; margin-top: 2px; }
+.mempty { font-size: 14px; color: var(--text2); padding: 6px 0 4px; }
+.tip .ttl { font-weight: 650; color: var(--head); margin-bottom: 4px; }
+pre { background: var(--surface); border-radius: 8px; padding: 16px 18px; overflow-x: auto; font: 13px/1.65 var(--mono); color: var(--text); margin: 16px 0; }
+pre .c { color: var(--text2); }
+footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--text2); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<article class="page">
+  <div class="kicker">Field report · local AI agents</div>
+  <h1>Small AI agents improve a gene finder</h1>
+  <p class="sub">Teams of three small language models take turns improving a program that finds genes in bacterial DNA. They change the code, test it, review each other's changes, and keep only what makes it better. Three model sizes, the same starting code, the same rules.</p>
+  <div class="meta">
+    <div><span class="k">Hardware</span>MacBook, Apple M3<br>16 GB, fully offline</div>
+    <div><span class="k">Models</span>Qwen3.5 0.8B · 4B · 9B<br>4-bit, llama.cpp</div>
+    <div><span class="k">Published</span>December 2026</div>
+    <div><span class="k">Resources</span><a href="https://github.com/eestien/pygene-swarm/tree/main/">Code</a></div>
+  </div>
+  <div class="box" id="tldr"></div>
+
+  <h2 data-n="01">The experiment</h2>
+  <p>Can small AI models, the kind that run on one graphics card, improve a real program on their own? The program here is a <b>gene finder</b>: given the DNA of a bacterium, a string of millions of letters A, C, G and T, it lists where the genes are. It is written in plain Python with no outside libraries, and it must finish in 90 seconds with 1 GB of memory.</p>
+  <p>Its score comes from comparing its list with the known genes of one bacterium, <i>Haemophilus influenzae</i> (1.8 million letters, 1,602 genes). Section 02 explains exactly how; 1.0 would be perfect.</p>
+  <p>The agents see only that one score. Every new version is also run on three bacteria they never see: <i>E. coli</i>, <i>S. aureus</i> and <i>P. aeruginosa</i>. Their DNA ranges from 33% to 67% G and C letters, which changes what genes look like. These <b>hidden</b> scores show whether a change helps gene finding in general or only on the one bacterium the agents can test.</p>
+  <p>The models are standard, freely available ones, compressed to 4 bits so that each team fits easily on one card. They are not trained for this; they only get written instructions. Each team has three agents.</p>
+
+  <h2 data-n="02">How the score is calculated</h2>
+  <p>A gene runs from a <b>start codon</b>, usually ATG, to a <b>stop codon</b>: TAA, TAG or TGA. DNA has two strands, so a gene can point either way. The program lists every gene it predicts by where it starts, where it ends and which way it points. The score compares that list with the <b data-k="ntrue"></b> genes biologists have mapped in <i>H. influenzae</i>, and asks two questions of every prediction:</p>
+  <ul>
+    <li><b>Did it find a real gene?</b> Yes if it ends at the same stop codon as a real gene, pointing the same way. This gives <b>stop-F1</b>.</li>
+    <li><b>Did it get the gene exactly right?</b> Yes only if its start matches too. This gives <b>exact-F1</b>. Starts are the hard part: there are often several possible start codons before the same stop.</li>
+  </ul>
+  <figure class="wide fig">
+    <div class="cases">
+      <div class="case"><div class="ct">Exact match</div><svg viewBox="0 0 200 72" role="img" aria-label="The predicted gene has the same start and stop as the real gene"><text x="0" y="12" class="tl">REAL</text><line class="dna" x1="0" x2="200" y1="22" y2="22"/><path class="g-real" d="M40,16 H162 L170,22 L162,28 H40 Z"/><text x="0" y="50" class="tl">PREDICTED</text><line class="dna" x1="0" x2="200" y1="60" y2="60"/><path class="g-pred" d="M40,54 H162 L170,60 L162,66 H40 Z"/></svg><div class="cv"><b>✓ found · ✓ exact</b><br>Counts for both.</div></div>
+      <div class="case"><div class="ct">Right stop, wrong start</div><svg viewBox="0 0 200 72" role="img" aria-label="The predicted gene ends at the real stop but starts too early"><text x="0" y="12" class="tl">REAL</text><line class="dna" x1="0" x2="200" y1="22" y2="22"/><path class="g-real" d="M80,16 H162 L170,22 L162,28 H80 Z"/><text x="0" y="50" class="tl">PREDICTED</text><line class="dna" x1="0" x2="200" y1="60" y2="60"/><path class="g-pred" d="M30,54 H162 L170,60 L162,66 H30 Z"/></svg><div class="cv"><b>✓ found · ✗ exact</b><br>Counts for stop-F1 only.</div></div>
+      <div class="case"><div class="ct">Invented gene</div><svg viewBox="0 0 200 72" role="img" aria-label="A gene is predicted where there is none"><text x="0" y="12" class="tl">REAL</text><line class="dna" x1="0" x2="200" y1="22" y2="22" stroke-dasharray="3 4"/><text x="100" y="17" text-anchor="middle" class="tn">no gene here</text><text x="0" y="50" class="tl">PREDICTED</text><line class="dna" x1="0" x2="200" y1="60" y2="60"/><path class="g-pred" d="M60,54 H142 L150,60 L142,66 H60 Z"/></svg><div class="cv"><b>✗ false gene</b><br>Lowers precision in both.</div></div>
+      <div class="case"><div class="ct">Missed gene</div><svg viewBox="0 0 200 72" role="img" aria-label="A real gene with no prediction"><text x="0" y="12" class="tl">REAL</text><line class="dna" x1="0" x2="200" y1="22" y2="22"/><path class="g-real" d="M40,16 H152 L160,22 L152,28 H40 Z"/><text x="0" y="50" class="tl">PREDICTED</text><line class="dna" x1="0" x2="200" y1="60" y2="60" stroke-dasharray="3 4"/><text x="100" y="55" text-anchor="middle" class="tn">nothing predicted</text></svg><div class="cv"><b>✗ missed gene</b><br>Lowers recall in both.</div></div>
+    </div>
+    <figcaption><b>Figure 1 · What counts.</b> Grey: a gene biologists have mapped. Blue: a gene the program predicts. Each arrow runs from the start codon to the stop codon.</figcaption>
+  </figure>
+  <p>Each question gives an <b>F1</b> value, which balances two kinds of mistake:</p>
+  <ul>
+    <li><b>Precision</b>: of all the genes the program predicted, the share that are right. Invented genes lower it.</li>
+    <li><b>Recall</b>: of all the real genes, the share the program found. Missed genes lower it.</li>
+    <li><b>F1</b> = 2 × precision × recall ÷ (precision + recall). It is high only when both are.</li>
+  </ul>
+  <p>The <b>score</b> is the mean of stop-F1 and exact-F1, so 1.0 would be perfect. The <b>hidden score</b> is the same calculation on each of the three hidden bacteria, averaged. Table 1 works it through for the starting code.</p>
+  <div class="tscroll"><table id="t-score"></table></div>
+  <p class="tnote" id="t-score-note"></p>
+
+  <h2 data-n="03">What the agents do</h2>
+  <p>The program is split into small files, one per job. Every team, whatever its model, has the same three agents with the same instructions, and each agent owns one file:</p>
+  <ul>
+    <li><b>Agent 1 · coding.</b> Decides whether a stretch of DNA looks like a gene at all, for example from which codons are common in real genes.</li>
+    <li><b>Agent 2 · starts.</b> Picks where each gene starts among the possible start codons before its stop.</li>
+    <li><b>Agent 3 · overlaps.</b> Decides what to do when two predicted genes overlap.</li>
+  </ul>
+  <p>Each agent works in the same loop:</p>
+  <ol>
+    <li><b>Change.</b> An agent reads its file and makes one small edit. It cannot run commands; it only has tools to read and edit files, test, and talk.</li>
+    <li><b>Test.</b> The code runs in a locked box with no network, and the agent gets its score and a count of its mistakes: genes it missed, genes it invented, starts it put too early or too late.</li>
+    <li><b>Propose.</b> If the score beats the shared version, the agent opens a pull request. Another agent must read and approve it.</li>
+    <li><b>Merge.</b> A fixed program re-tests the change on top of the latest shared version. It is merged only if it still raises the score by more than 0.0005. Everyone then continues from the new version.</li>
+  </ol>
+  <figure class="wide fig">
+    <svg class="diagram" viewBox="0 0 960 300" role="img" aria-label="Agents change and test the code; a reviewed pull request passes a merge gate into the shared gene finder, which is then scored on three hidden genomes">
+      <text x="0" y="16" style="font:600 11px var(--mono);letter-spacing:.16em;fill:var(--d-mut)">IMPROVING THE CODE · ON THE ONE GENOME THE AGENTS SEE</text>
+      <g style="font:13px var(--sans)">
+        <rect x="0" y="32" width="190" height="92" rx="8" style="fill:var(--d-accbg);stroke:var(--d-acc);stroke-width:1.5"/>
+        <text x="95" y="62" text-anchor="middle" style="font-weight:650;fill:var(--d-acctext);font-size:15px">Agents 1–3</text>
+        <text x="95" y="84" text-anchor="middle" style="fill:var(--d-ink)">coding · starts · overlaps</text>
+        <text x="95" y="104" text-anchor="middle" style="fill:var(--d-mut)">one file each</text>
+        <rect x="236" y="32" width="160" height="92" rx="8" style="fill:var(--d-box);stroke:var(--d-line)"/>
+        <text x="316" y="62" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Test</text>
+        <text x="316" y="84" text-anchor="middle" style="fill:var(--d-ink)">locked box, no network</text>
+        <text x="316" y="104" text-anchor="middle" style="fill:var(--d-mut)">score + mistakes</text>
+        <rect x="442" y="32" width="160" height="92" rx="8" style="fill:var(--d-accbg);stroke:var(--d-acc);stroke-width:1.5"/>
+        <text x="522" y="62" text-anchor="middle" style="font-weight:650;fill:var(--d-acctext);font-size:15px">Pull request</text>
+        <text x="522" y="84" text-anchor="middle" style="fill:var(--d-ink)">another agent</text>
+        <text x="522" y="104" text-anchor="middle" style="fill:var(--d-mut)">reviews it</text>
+        <rect x="648" y="32" width="160" height="92" rx="8" style="fill:var(--d-box);stroke:var(--d-line)"/>
+        <text x="728" y="62" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Merge gate</text>
+        <text x="728" y="84" text-anchor="middle" style="fill:var(--d-ink)">re-test on latest</text>
+        <text x="728" y="104" text-anchor="middle" style="fill:var(--d-mut)">must gain &gt; 0.0005</text>
+        <rect x="854" y="32" width="106" height="92" rx="8" style="fill:none;stroke:var(--d-ink);stroke-width:1.5"/>
+        <text x="907" y="72" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Gene</text>
+        <text x="907" y="92" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">finder</text>
+      </g>
+      <g style="stroke:var(--d-line);stroke-width:1.5;fill:none">
+        <path d="M192 78 H228"/><path d="M398 78 H434"/><path d="M604 78 H640"/><path d="M810 78 H846"/>
+        <path d="M907 126 V150 H95 V132"/>
+        <path d="M907 150 V194"/>
+      </g>
+      <g style="fill:var(--d-line)">
+        <path d="M228 73 L236 78 L228 83Z"/><path d="M434 73 L442 78 L434 83Z"/><path d="M640 73 L648 78 L640 83Z"/><path d="M846 73 L854 78 L846 83Z"/>
+        <path d="M90 132 L95 124 L100 132Z"/><path d="M902 194 L907 202 L912 194Z"/>
+      </g>
+      <text x="480" y="168" text-anchor="middle" style="font:12.5px var(--sans);fill:var(--d-mut)">everyone continues from the new version</text>
+      <text x="0" y="222" style="font:600 11px var(--mono);letter-spacing:.16em;fill:var(--d-mut)">CHECKING ON NEW BACTERIA · THE AGENTS NEVER SEE THIS</text>
+      <g style="font:13px var(--sans)">
+        <rect x="648" y="204" width="312" height="88" rx="8" style="fill:var(--d-box);stroke:var(--d-line)"/>
+        <text x="804" y="232" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Hidden check</text>
+        <text x="804" y="254" text-anchor="middle" style="fill:var(--d-ink)">E. coli · S. aureus · P. aeruginosa</text>
+        <text x="804" y="274" text-anchor="middle" style="fill:var(--d-mut)">scores kept for this report only</text>
+      </g>
+    </svg>
+    <svg class="diagram diagram-m" viewBox="0 0 360 620" role="img" aria-label="Agents change and test the code; a reviewed pull request passes a merge gate into the shared gene finder, which is then scored on three hidden genomes">
+      <text x="0" y="14" style="font:600 10.5px var(--mono);letter-spacing:.14em;fill:var(--d-mut)">IMPROVING THE CODE</text>
+      <g style="font:13px var(--sans)">
+        <rect x="40" y="26" width="280" height="64" rx="8" style="fill:var(--d-accbg);stroke:var(--d-acc);stroke-width:1.5"/>
+        <text x="180" y="52" text-anchor="middle" style="font-weight:650;fill:var(--d-acctext);font-size:15px">Agents 1–3</text>
+        <text x="180" y="74" text-anchor="middle" style="fill:var(--d-ink)">coding · starts · overlaps</text>
+        <rect x="40" y="114" width="280" height="64" rx="8" style="fill:var(--d-box);stroke:var(--d-line)"/>
+        <text x="180" y="140" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Test</text>
+        <text x="180" y="162" text-anchor="middle" style="fill:var(--d-mut)">locked box · score + mistakes</text>
+        <rect x="40" y="202" width="280" height="64" rx="8" style="fill:var(--d-accbg);stroke:var(--d-acc);stroke-width:1.5"/>
+        <text x="180" y="228" text-anchor="middle" style="font-weight:650;fill:var(--d-acctext);font-size:15px">Pull request</text>
+        <text x="180" y="250" text-anchor="middle" style="fill:var(--d-mut)">another agent reviews it</text>
+        <rect x="40" y="290" width="280" height="64" rx="8" style="fill:var(--d-box);stroke:var(--d-line)"/>
+        <text x="180" y="316" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Merge gate</text>
+        <text x="180" y="338" text-anchor="middle" style="fill:var(--d-mut)">re-test · must gain &gt; 0.0005</text>
+        <rect x="40" y="378" width="280" height="56" rx="8" style="fill:none;stroke:var(--d-ink);stroke-width:1.5"/>
+        <text x="180" y="411" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Gene finder</text>
+      </g>
+      <g style="stroke:var(--d-line);stroke-width:1.5;fill:none"><path d="M180 92 V106"/><path d="M180 180 V194"/><path d="M180 268 V282"/><path d="M180 356 V370"/><path d="M180 436 V494"/></g>
+      <g style="fill:var(--d-line)"><path d="M175 106 L180 114 L185 106Z"/><path d="M175 194 L180 202 L185 194Z"/><path d="M175 282 L180 290 L185 282Z"/><path d="M175 370 L180 378 L185 370Z"/><path d="M175 494 L180 502 L185 494Z"/></g>
+      <text x="0" y="470" style="font:600 10.5px var(--mono);letter-spacing:.14em;fill:var(--d-mut)">AGENTS NEVER SEE THIS</text>
+      <g style="font:13px var(--sans)">
+        <rect x="40" y="502" width="280" height="80" rx="8" style="fill:var(--d-box);stroke:var(--d-line)"/>
+        <text x="180" y="530" text-anchor="middle" style="font-weight:650;fill:var(--d-ink);font-size:15px">Hidden check</text>
+        <text x="180" y="552" text-anchor="middle" style="fill:var(--d-ink)">E. coli · S. aureus · P. aeruginosa</text>
+        <text x="180" y="572" text-anchor="middle" style="fill:var(--d-mut)">kept for this report only</text>
+      </g>
+    </svg>
+    <figcaption><b>Figure 2 · How it works.</b> Blue: the agents. Grey: a program with fixed rules. Outlined: the gene finder they share.</figcaption>
+  </figure>
+
+  <h2 data-n="04">Where they start</h2>
+  <p>Every team starts from the same 55 lines: the first rule taught in any course, that <b>every stretch of at least 100 codons</b> between a start and a stop is a gene. Nothing in it is tuned, and it knows nothing about what genes look like. It scores <b data-k="seed"></b> on <i>H. influenzae</i> and <b data-k="seedh"></b> on the hidden bacteria.</p>
+
+  <h2 data-n="05">How far they get</h2>
+  <p id="p-tok"></p>
+  <figure class="wide fig">
+    <div class="legend" id="legend-dev"></div>
+    <div class="panels">
+      <div class="panel"><div class="t"><span>Score on H. influenzae</span><span>vs tokens generated</span></div><div class="chart-host" id="c-tok-dev"></div></div>
+      <div class="panel"><div class="t"><span>Mean of 3 hidden bacteria</span><span>vs tokens generated</span></div><div class="chart-host" id="c-tok-hid"></div></div>
+    </div>
+    <figcaption><b>Figure 3 · Score against the text each team's model wrote.</b> The x-axis counts every token the team's model wrote: thinking, tool calls and code, in millions. <span id="cap-tok"></span></figcaption>
+  </figure>
+  <div class="wide"><div class="tscroll"><table id="t1"></table></div>
+  <p class="tnote" id="t1note"></p></div>
+
+  <h2 data-n="06">What each change did</h2>
+  <p id="p-merges"></p>
+  <figure class="wide fig">
+    <div class="mcharts" id="merges"></div>
+    <figcaption><b>Figure 4 · Every merged change.</b> Each dot is one change, in the order it was merged; the lines show the score after it. Coloured: <i>H. influenzae</i>, the genome the agents test on. Grey: the mean of the three bacteria they never see. Hover a dot, or focus a chart and use the arrow keys, to see the change. Scroll sideways for more.</figcaption>
+  </figure>
+
+  <h2 data-n="07">What it means</h2>
+  <div class="concl" id="concl"></div>
+
+  <h2 data-n="08">For developers</h2>
+<pre>tools/fetch_data.sh
+llama-server -m Qwen3.5-9B-Q4_K_M.gguf --jinja -ngl 99 -fa on -np 3 -c 98304 --port 8000
+python3 -I runner/swarm.py --run qwen-9b --agents 3 --minutes 480 \
+  --llm-url http://127.0.0.1:8000 --sandboxes 3 --max-tokens 3500 --compact-at 24000
+python3 -I runner/status.py qwen-9b
+python3 -I tools/export_report_data.py</pre>
+
+  <footer>All numbers on this page are generated from the experiment's logs: <code>runs/*/events.jsonl</code>, <code>prs.json</code>, and <code>hidden_scores.jsonl</code>. <span id="foot"></span></footer>
+</article>
+
+<script>
+const DATA = /*DATA*/{"generated":"2026-12-06 10:04 UTC","groups":{"orf100":[{"id":"orf100-0p8b-q40","label":"0.8B","traj":[{"m":0.0,"dev":0.7443,"hm":0.5042,"pr":null,"tok":0,"pre":0,"title":"seed","lane":"","author":"","desc":"","files":[],"ec":0.5204,"sa":0.6833,"pa":0.3089}],"tokens":16741638,"prefill":36566089,"calls":110871,"evals":2679,"final_dev":{"score":0.7443,"stop_f1":0.8538,"exact_f1":0.6349,"n_pred":1879,"n_true":1602,"stop_tp":1486,"exact_tp":1105,"breakdown":{"stop_found_start_right":1105,"stop_found_start_too_far_upstream":373,"stop_found_start_too_far_downstream":8,"false_genes":393,"false_genes_shorter_than_300nt":0,"missed_genes":116,"missed_genes_shorter_than_300nt":115}},"final_hidden":{"NC_000913.3":{"n_true":4297,"n_pred":7767,"stop_tp":3818,"exact_tp":2460},"NC_007795.1":{"n_true":2767,"n_pred":2715,"stop_tp":2295,"exact_tp":1451},"NC_002516.2":{"n_true":5571,"n_pred":20363,"stop_tp":5342,"exact_tp":2669}},"start_hidden":{"NC_000913.3":{"n_true":4297,"n_pred":7767,"stop_tp":3818,"exact_tp":2460},"NC_007795.1":{"n_true":2767,"n_pred":2715,"stop_tp":2295,"exact_tp":1451},"NC_002516.2":{"n_true":5571,"n_pred":20363,"stop_tp":5342,"exact_tp":2669}},"bad_calls":713,"no_tool":7081,"merged":0,"submitted":2404,"outcomes":{"code fails":1815,"not better":589},"merged_lanes":{},"finished":true,"end_m":479.0,"ends_at":"20:37 UTC"},{"id":"orf100-4b-q4km","label":"4B","traj":[{"m":0.0,"dev":0.7443,"hm":0.5042,"pr":null,"tok":0,"pre":0,"title":"seed","lane":"","author":"","desc":"","files":[],"ec":0.5204,"sa":0.6833,"pa":0.3089},{"m":10.9,"dev":0.7472,"hm":0.5066,"pr":2,"tok":117609,"pre":181574,"title":"Learn codon usage from genome","lane":"coding","author":"Agent 1","desc":"Changed coding.py to learn codon usage frequencies from the entire genome (not fixed MIN_LEN). The score now combines length (textbook 100 codons = 300 nt rule) with how well the ORF's codon usage matches the genome's typical usage. This rejects false genes in wrong frames while keeping real genes. Score improved from 0.7443 to 0.7472 (+0.0029).","files":["genefinder/coding.py"],"ec":0.5243,"sa":0.6849,"pa":0.3107},{"m":11.0,"dev":0.7915,"hm":0.5741,"pr":1,"tok":119381,"pre":184028,"title":"filter_overlaps keeps high-score genes and drops significant overlaps","lane":"overlaps","author":"Agent 3","desc":"filter_overlaps now sorts genes by score descending, then keeps a gene only if it doesn't overlap by more than 15 bp with any already-kept gene. This allows short overlaps for neighbouring genes (like ATGA where stop and start share bases) while dropping genes that are substantially covered by better genes. Score: 0.7924 (stop-F1 0.8997, exact-F1 0.6850), beating main (0.7443) by +0.0481.","files":["genefinder/overlaps.py"],"ec":0.7031,"sa":0.7139,"pa":0.3054},{"m":28.5,"dev":0.8031,"hm":0.6227,"pr":6,"tok":229207,"pre":398460,"title":"starts: choose best start codon using Shine-Dalgarno and start preference","lane":"starts","author":"Agent 2","desc":"choose_start now scores each candidate start codon by: 1) start codon type preference (ATG=3, GTG=2, TTG=1), 2) Shine-Dalgarno motif presence 5-15nt upstream (AGGAGG, GGAGG, GAGG, AGGA each add +2). This reduces false positives and improves exact-F1 from 0.684 to 0.7251. Score: 0.8031 vs main 0.7915 (+0.0116).","files":["genefinder/starts.py"],"ec":0.7294,"sa":0.7692,"pa":0.3694},{"m":28.9,"dev":0.8048,"hm":0.6248,"pr":7,"tok":233638,"pre":431864,"title":"filter_overlaps uses 20bp threshold for overlapping genes","lane":"overlaps","author":"Agent 3","desc":"Changed overlap threshold from 15 bp to 20 bp, allowing slightly more short overlaps for neighbouring genes. Score: 0.8048 (stop-F1 0.8829, exact-F1 0.7267), beating main (0.8031) by +0.0017.","files":["genefinder/overlaps.py"],"ec":0.7305,"sa":0.772,"pa":0.3719},{"m":33.2,"dev":0.8139,"hm":0.6461,"pr":8,"tok":278942,"pre":523437,"title":"starts: choose best start codon using single best Shine-Dalgarno match","lane":"starts","author":"Agent 2","desc":"Changed to find the best (strongest) Shine-Dalgarno motif in the preference order and add 2 points only for that single best match. This avoids counting multiple weak motifs. Score improved from 0.8031 to 0.8139 (+0.0091 vs main 0.8048).","files":["genefinder/starts.py"],"ec":0.7455,"sa":0.7761,"pa":0.4168},{"m":33.6,"dev":0.815,"hm":0.645,"pr":10,"tok":283163,"pre":533678,"title":"filter_overlaps keeps high-score genes and drops significant overlaps","lane":"overlaps","author":"Agent 3","desc":"filter_overlaps now drops genes that substantially overlap (>50% of the other gene) with a much better gene (score diff > 0.35). This allows short overlaps for neighbouring genes while keeping high-confidence genes. Score: 0.8150 (stop-F1 0.8894, exact-F1 0.7406) vs main 0.8139 (+0.0011)","files":["genefinder/overlaps.py"],"ec":0.7421,"sa":0.7799,"pa":0.4131},{"m":35.8,"dev":0.8163,"hm":0.6504,"pr":11,"tok":311890,"pre":613420,"title":"filter_overlaps uses 30% overlap threshold instead of 50%","lane":"overlaps","author":"Agent 3","desc":"Changed the overlap threshold from 50% to 30% of the other gene length. This allows more short overlaps for neighbouring genes while still dropping genes that substantially overlap with significantly better genes. Score improved from 0.8150 to 0.8163 (+0.0013).","files":["genefinder/overlaps.py"],"ec":0.749,"sa":0.7802,"pa":0.422},{"m":44.2,"dev":0.8224,"hm":0.6509,"pr":13,"tok":420489,"pre":821478,"title":"Use Codon Adaptation Index (CAI) for gene scoring","lane":"coding","author":"Agent 1","desc":"Changed coding_score to use Codon Adaptation Index (CAI) - geometric mean of codon ratios (observed frequency / expected frequency). This rewards ORFs that use codons proportional to genome-wide codon usage. Results: - dev score: 0.8224 (main: 0.8163) - beats main by +0.0061 - stop-F1: 0.9011 (main: 0.8910) - exact-F1: 0.7436 (main: 0.7417) This approach is more robust than chi-square because CAI directly measures ho","files":["genefinder/coding.py"],"ec":0.7416,"sa":0.7989,"pa":0.4123},{"m":45.2,"dev":0.825,"hm":0.6359,"pr":15,"tok":431577,"pre":842158,"title":"starts: score SD motifs by strength and distance","lane":"starts","author":"Agent 2","desc":"Changed scoring to use weighted SD motifs (AGGAGG=4, GGAGG=3, GAGG=2, AGGA=1) plus distance penalty (closer is better). This gives more nuanced scoring than a flat +2 bonus. Score: 0.8250 (+0.0026 vs main 0.8224).","files":["genefinder/starts.py","notes/agent-2.md"],"ec":0.7468,"sa":0.7917,"pa":0.3691},{"m":48.6,"dev":0.8349,"hm":0.6423,"pr":18,"tok":444893,"pre":864115,"title":"starts: scaled SD motif scores with distance penalty","lane":"starts","author":"Agent 2","desc":"Reduced SD motif base scores (AGGAGG=3, GGAGG=2, GAGG=1, AGGA=0.5) to prevent over-penalizing, keeping the (10-distance)/2 distance bonus. This gives more nuanced scoring. Score: 0.8349 (+0.0099 vs main 0.8250).","files":["genefinder/starts.py"],"ec":0.7586,"sa":0.7925,"pa":0.3759},{"m":52.0,"dev":0.8368,"hm":0.6428,"pr":20,"tok":460086,"pre":907074,"title":"Improved CAI calculation with weighted geometric mean","lane":"coding","author":"Agent 1","desc":"Changed CAI calculation from simple geometric mean to weighted geometric mean (weighted by codon count). This better handles rare codons in ORFs. Also adjusted the multiplicative factor from 0.30 to 0.33 in the length penalty reduction formula. Results: dev score 0.8368 (main: 0.8349) +0.0019, stop-F1: 0.9098, exact-F1: 0.7639. The weighted geometric mean approach gives more credit to ORFs that properly use rare but ","files":["genefinder/coding.py"],"ec":0.7641,"sa":0.7897,"pa":0.3745},{"m":52.3,"dev":0.8416,"hm":0.6477,"pr":21,"tok":461413,"pre":909592,"title":"starts: increased start codon preference scores","lane":"starts","author":"Agent 2","desc":"Increased start codon preference scores (ATG=4, GTG=2.5, TTG=1.5) to better favor ATG starts. This improves exact-F1 from 0.7611 to 0.7704, giving a dev score of 0.8398 (+0.0049 vs main 0.8349).","files":["genefinder/starts.py"],"ec":0.7676,"sa":0.7913,"pa":0.3842},{"m":54.5,"dev":0.843,"hm":0.6495,"pr":23,"tok":463435,"pre":913892,"title":"Filter overlaps with lower threshold: 15% overlap and 0.1 score diff","lane":"overlaps","author":"Agent 3","desc":"Changed overlap threshold from 30% to 15% and score difference threshold from 0.35 to 0.1. This allows short overlaps for neighbouring genes to survive while still dropping genes that mostly overlap significantly better genes. Dev score: 0.8430 (+0.0014 vs main 0.8416) - stop-F1: 0.9102 (+0.0011) - exact-F1: 0.7759 (+0.0095) - predicted 1628 genes, true 1602","files":["genefinder/overlaps.py"],"ec":0.77,"sa":0.7913,"pa":0.3873},{"m":55.0,"dev":0.8477,"hm":0.6528,"pr":24,"tok":470995,"pre":930741,"title":"starts: sum multiple Shine-Dalgarno motif scores with distance decay","lane":"starts","author":"Agent 2","desc":"Changed from selecting only the single best Shine-Dalgarno match to summing scores of all motifs found within 5-15 nt upstream (with distance decay: closer motifs score higher). This gives more credit to ORFs with multiple nearby SD motifs, improving exact-F1 by favoring genes with stronger SD signal overall. Results: - Before: 0.8430 (stop-F1 0.9102, exact-F1 0.7759) - After: 0.8477 (stop-F1 0.9174, exact-F1 0.7781)","files":["genefinder/starts.py","notes/agent-2.md"],"ec":0.7656,"sa":0.7905,"pa":0.4022},{"m":58.5,"dev":0.8604,"hm":0.649,"pr":25,"tok":486970,"pre":972532,"title":"Adjusted Shine-Dalgarno distance decay penalty","lane":"starts","author":"Agent 2","desc":"Changed distance decay from (10 - distance + 5) / 10 to (10 - distance) / 5, giving stronger penalties to distant motifs. Score improved from 0.8477 to 0.8604 (+0.0127), beating main by 0.0127.","files":["genefinder/starts.py","notes/agent-2.md"],"ec":0.7787,"sa":0.7541,"pa":0.4142},{"m":62.6,"dev":0.8619,"hm":0.653,"pr":26,"tok":513880,"pre":1029364,"title":"Reduced SD motif search window to 5-12nt upstream","lane":"starts","author":"Agent 2","desc":"Changed SD motif search from 5-15nt to 5-12nt upstream. This reduces \"start too far upstream\" false positives while maintaining exact-F1. Score: 0.8619 vs main 0.8604 (+0.0015).","files":["genefinder/starts.py","notes/agent-2.md"],"ec":0.7808,"sa":0.7641,"pa":0.4142},{"m":64.9,"dev":0.8624,"hm":0.6555,"pr":27,"tok":532803,"pre":1067586,"title":"Improved codon bonus scaling for gene scoring","lane":"coding","author":"Agent 1","desc":"Changed scoring from conditional logic to simple additive model: length_score + codon_bonus where codon_bonus = codon_score * 55. This provides a linear boost for ORFs with good codon usage, improving exact-F1 while maintaining stop-F1. Score: 0.8624 (main: 0.8619), +0.0005.","files":["genefinder/coding.py"],"ec":0.7831,"sa":0.7646,"pa":0.4189},{"m":67.1,"dev":0.8655,"hm":0.67,"pr":28,"tok":551187,"pre":1106001,"title":"Best single match per motif type instead of summing all","lane":"starts","author":"Agent 2","desc":"Changed SD motif scoring to find the single best match for each motif type (highest score) rather than summing all matches. This prevents over-scoring when multiple weak matches exist at different distances. - Before: 0.8613 (stop-F1 0.9227, exact-F1 0.8000) - After: 0.8655 (stop-F1 0.9240, exact-F1 0.8070) - Improvement: +0.0031 vs main 0.8624 Predicted 1647 genes (true 1602), slightly more genes found but with bett","files":["genefinder/starts.py"],"ec":0.7932,"sa":0.7944,"pa":0.4224},{"m":121.7,"dev":0.8691,"hm":0.6681,"pr":29,"tok":1127848,"pre":2151935,"title":"Strengthened Shine-Dalgarno distance decay penalty","lane":"starts","author":"Agent 2","desc":"Changed SD distance decay from (10 - distance) / 5 to (9 - distance) / 4, giving stronger penalties to distant motifs and better favoring close SD motifs. Dev score: 0.8691 (stop-F1 0.9252, exact-F1 0.8131) vs main 0.8655 (+0.0036)","files":["genefinder/starts.py"],"ec":0.7946,"sa":0.7918,"pa":0.4178},{"m":144.7,"dev":0.8697,"hm":0.6705,"pr":31,"tok":1386556,"pre":2715634,"title":"Learn codon usage from genome for CAI-based gene scoring","lane":"coding","author":"Agent 1","desc":"Implemented proper Codon Adaptation Index (CAI) for gene scoring. The key change is in train_stats() which now: 1. Maps codons to amino acids using the genetic code 2. Finds the most frequent codon for each amino acid in the genome 3. Returns codon_to_aa and max_freq_per_aa in the stats In coding_score(), the CAI calculation now: 1. For each codon in an ORF, computes ratio = codon_freq / max_freq_for_amino_acid 2. Ta","files":["genefinder/coding.py"],"ec":0.7944,"sa":0.7925,"pa":0.4246},{"m":211.3,"dev":0.8716,"hm":0.6744,"pr":32,"tok":2294856,"pre":4479175,"title":"Learn codon usage from long ORFs for better CAI","lane":"coding","author":"Agent 1","desc":"Changed train_stats() to only count codons from sequences >= 300 nt (likely real genes). This gives more representative codon frequencies for the CAI calculation. Score: 0.8716 (stop-F1 0.9279, exact-F1 0.8153) vs main 0.8697 (+0.0019)","files":["genefinder/coding.py"],"ec":0.7957,"sa":0.7898,"pa":0.4378},{"m":214.9,"dev":0.8724,"hm":0.6749,"pr":33,"tok":2350960,"pre":4592203,"title":"Reduce short ORF penalty threshold for better gene detection","lane":"coding","author":"Agent 1","desc":"Lowered short ORF penalty threshold from 250nt to 200nt while keeping codon bonus at 100. This allows more moderately-short well-adapted ORFs to be kept, improving exact-F1 from 0.8153 to 0.8162 (+0.0009) and dev score from 0.8716 to 0.8724 (+0.0008). Results: - stop-F1: 0.9286 vs main 0.9279 (+0.0007) - exact-F1: 0.8162 vs main 0.8153 (+0.0009) - dev score: 0.8724 vs main 0.8716 (+0.0008)","files":["genefinder/coding.py"],"ec":0.7952,"sa":0.7907,"pa":0.4388},{"m":240.2,"dev":0.8733,"hm":0.6804,"pr":36,"tok":2591686,"pre":5028061,"title":"Add low codon quality penalty to filter wrong-frame/strand ORFs","lane":"coding","author":"Agent 1","desc":"Added an additional penalty of 30 points for ORFs with codon_score < 0.3, filtering out false genes that are likely in the wrong frame or on the wrong strand while preserving true genes with good codon usage. Score improved from 0.8724 to 0.8733 (+0.0009).","files":["genefinder/coding.py"],"ec":0.7953,"sa":0.7915,"pa":0.4544},{"m":242.2,"dev":0.874,"hm":0.6837,"pr":45,"tok":2615093,"pre":5073771,"title":"Tune codon bonus weight and short ORF penalty for better gene detection","lane":"coding","author":"Agent 1","desc":"Adjusted the codon bonus multiplier from 100 to 115 and increased short ORF penalty from 100 to 145. This balances the tradeoff between keeping longer ORFs with good codon quality and rejecting false positives from short ORFs. Results: dev score 0.8740 (stop-F1 0.9307, exact-F1 0.8173) vs main 0.8733 (+0.0007). - False genes dropped from 130 to 133 (15 shorter than 300 nt) - Missed genes increased from 96 to 92 (69 s","files":["genefinder/coding.py","notes/agent-1.md"],"ec":0.7942,"sa":0.7923,"pa":0.4645},{"m":255.3,"dev":0.8745,"hm":0.6836,"pr":46,"tok":2796013,"pre":5485655,"title":"Tune codon bonus weight for better gene detection","lane":"coding","author":"Agent 1","desc":"Reduced codon bonus multiplier from 115 to 110 to better balance length and codon quality scoring. This improves exact-F1 while maintaining stop-F1. - codon_bonus = codon_score * 110 (was * 115) - Low codon quality penalty unchanged: codon_score < 0.3 gets -50 points Results: - dev score: 0.8745 (main: 0.8740) +0.0005 - stop-F1: 0.9309 (main: 0.9305) +0.0004 - exact-F1: 0.8180 (main: 0.8168) +0.0012 - False genes: 13","files":["genefinder/coding.py"],"ec":0.7945,"sa":0.7921,"pa":0.4641}],"tokens":5947047,"prefill":11479529,"calls":28159,"evals":6482,"final_dev":{"score":0.8745,"stop_f1":0.9309,"exact_f1":0.818,"n_pred":1640,"n_true":1602,"stop_tp":1509,"exact_tp":1326,"breakdown":{"stop_found_start_right":1326,"stop_found_start_too_far_upstream":83,"stop_found_start_too_far_downstream":100,"false_genes":131,"false_genes_shorter_than_300nt":13,"missed_genes":93,"missed_genes_shorter_than_300nt":69}},"final_hidden":{"NC_000913.3":{"n_true":4297,"n_pred":4179,"stop_tp":3747,"exact_tp":2987},"NC_007795.1":{"n_true":2767,"n_pred":2366,"stop_tp":2298,"exact_tp":1768},"NC_002516.2":{"n_true":5571,"n_pred":5105,"stop_tp":2920,"exact_tp":2035}},"start_hidden":{"NC_000913.3":{"n_true":4297,"n_pred":7767,"stop_tp":3818,"exact_tp":2460},"NC_007795.1":{"n_true":2767,"n_pred":2715,"stop_tp":2295,"exact_tp":1451},"NC_002516.2":{"n_true":5571,"n_pred":20363,"stop_tp":5342,"exact_tp":2669}},"bad_calls":2,"no_tool":476,"merged":25,"submitted":60,"outcomes":{"merged":25,"duplicate":1,"not better":26,"overtaken":8},"merged_lanes":{"overlaps":5,"coding":10,"starts":10},"finished":true,"end_m":480.0,"ends_at":"20:38 UTC"},{"id":"orf100-9b-q4km","label":"9B","traj":[{"m":0.0,"dev":0.7443,"hm":0.5042,"pr":null,"tok":0,"pre":0,"title":"seed","lane":"","author":"","desc":"","files":[],"ec":0.5204,"sa":0.6833,"pa":0.3089},{"m":2.9,"dev":0.7875,"hm":0.5706,"pr":1,"tok":39401,"pre":40252,"title":"Start codon selection using Shine-Dalgarno motif scoring","lane":"starts","author":"Agent 2","desc":"Changed choose_start to score each candidate by Shine-Dalgarno motif strength (5-15 nt upstream) plus start codon preference (ATG > GTG > TTG). Scores improved from 0.7443 to 0.7875 (+0.0432). - stop-F1: 0.8609 - exact-F1: 0.7142 The approach learns from the genome itself rather than using fixed constants.","files":["genefinder/starts.py"],"ec":0.6103,"sa":0.7475,"pa":0.3539},{"m":3.5,"dev":0.7895,"hm":0.5893,"pr":3,"tok":47143,"pre":67170,"title":"Overlaps: filter overlapping genes by score and overlap ratio","lane":"overlaps","author":"Agent 3","desc":"filter_overlaps now keeps genes that don't mostly overlap better genes on the same strand. - Genes overlapping by >10 bases are considered overlapping - If overlap is >50% of the shorter gene, the lower-scoring gene is dropped - This allows small overlaps (neighboring genes) while filtering out false positives Score: 0.7895 vs main 0.7875 (+0.0020)","files":["genefinder/overlaps.py"],"ec":0.6297,"sa":0.7496,"pa":0.3887},{"m":4.7,"dev":0.7901,"hm":0.5887,"pr":4,"tok":69117,"pre":92266,"title":"Penalize starts too close to stop codon","lane":"starts","author":"Agent 2","desc":"Added a penalty for start codons too close to the stop codon (< 25 nt), which helps filter out spurious short ORFs. Score improved from 0.7895 to 0.7901 (+0.0006). - stop-F1: 0.8637 - exact-F1: 0.7164 This complements the SD motif scoring by reducing false positives from very short ORFs.","files":["genefinder/starts.py"],"ec":0.6281,"sa":0.7512,"pa":0.3867},{"m":4.9,"dev":0.8194,"hm":0.6349,"pr":5,"tok":69649,"pre":93746,"title":"Overlaps: filter overlapping genes on both strands","lane":"overlaps","author":"Agent 3","desc":"Changed filter_overlaps to check overlaps on both strands (not just same strand). This allows real neighboring genes on opposite strands to be properly filtered when they overlap a better gene. Score improved from 0.7895 to 0.8178 (+0.0283).","files":["genefinder/overlaps.py"],"ec":0.7439,"sa":0.7801,"pa":0.3807},{"m":5.8,"dev":0.8204,"hm":0.6366,"pr":7,"tok":74921,"pre":103228,"title":"Overlaps: tighten overlap ratio threshold","lane":"overlaps","author":"Agent 3","desc":"Tightened the overlap ratio threshold from 50% to 40% of the shorter gene. This makes the filter more aggressive in removing genes that mostly overlap better genes. Score improved from 0.8194 to 0.8204 (+0.0010).","files":["genefinder/overlaps.py"],"ec":0.7476,"sa":0.7803,"pa":0.3819},{"m":6.3,"dev":0.8272,"hm":0.6395,"pr":8,"tok":78426,"pre":110554,"title":"Codon usage scoring from long ORFs","lane":"coding","author":"Agent 1","desc":"Learn codon frequencies from long ORFs (>=300 codons, mostly real genes) and score each ORF by how well its codon usage matches the genome's gene-like codons. Added length bonus for longer ORFs. Main score: 0.8204 New score: 0.8272 (+0.0068) stop-F1: 0.9046, exact-F1: 0.7498","files":["genefinder/coding.py"],"ec":0.7493,"sa":0.7862,"pa":0.3831},{"m":15.8,"dev":0.8552,"hm":0.6657,"pr":10,"tok":171738,"pre":271390,"title":"Strengthen start codon preference in start scoring","lane":"starts","author":"Agent 2","desc":"Increased start codon preference scores (ATG: 10, GTG: 5, TTG: 3) to better distinguish true starts from noise. Dev score 0.8552 (+0.0280 vs main 0.8272). Stop-F1 0.9179, exact-F1 0.7925.","files":["genefinder/starts.py"],"ec":0.7795,"sa":0.7961,"pa":0.4214},{"m":18.5,"dev":0.856,"hm":0.6656,"pr":11,"tok":192596,"pre":329105,"title":"Penalize starts too close to stop codon","lane":"starts","author":"Agent 2","desc":"Added STOP_PENALTY to discourage selecting start codons that are too close to the stop codon (likely noise). Score improved from 0.8552 to 0.8560 (+0.0008).","files":["genefinder/starts.py"],"ec":0.78,"sa":0.7969,"pa":0.4199},{"m":21.2,"dev":0.8603,"hm":0.6698,"pr":12,"tok":219525,"pre":367501,"title":"Strengthen ATG preference in start scoring","lane":"starts","author":"Agent 2","desc":"Increased ATG preference from 10 to 15 points (GTG stays at 5, TTG reduced from 3 to 2). Score improved from 0.8560 to 0.8603 (+0.0043).","files":["genefinder/starts.py"],"ec":0.7835,"sa":0.7984,"pa":0.4275},{"m":34.4,"dev":0.8666,"hm":0.6702,"pr":13,"tok":356460,"pre":607806,"title":"Use start codon preference only (no SHD)","lane":"starts","author":"Agent 2","desc":"Replace SHD-based scoring with pure start codon preference (ATG >> GTG >> TTG). This avoids false positives from spurious SHD-like sequences. Score: 0.8666 (+0.0063 vs main).","files":["genefinder/starts.py"],"ec":0.7868,"sa":0.7771,"pa":0.4466},{"m":44.6,"dev":0.8693,"hm":0.6725,"pr":16,"tok":465978,"pre":765452,"title":"Lower MIN_LEN from 300 to 250 to catch shorter genes","lane":"coding","author":"Agent 1","desc":"Reduced MIN_LEN from 300 to 250 nucleotides to better catch real genes. Score improved from 0.8666 to 0.8693 (+0.0027). Missed genes decreased from 102 to 76.","files":["genefinder/coding.py"],"ec":0.7891,"sa":0.7876,"pa":0.4408},{"m":46.6,"dev":0.8703,"hm":0.6796,"pr":17,"tok":482769,"pre":815249,"title":"Overlaps: smarter overlap filtering based on score advantage and relative overlap","lane":"overlaps","author":"Agent 3","desc":"Changed filter_overlaps to only drop overlapping genes when the kept gene has at least 5% higher score AND the overlap is more than 20% of the new gene's length. This preserves some borderline cases while still filtering false overlaps. Previous score: 0.8693 New score: 0.8703 (+0.0010)","files":["genefinder/overlaps.py"],"ec":0.7956,"sa":0.7885,"pa":0.4548},{"m":48.8,"dev":0.871,"hm":0.6797,"pr":20,"tok":501532,"pre":846126,"title":"Overlaps: tune score threshold and overlap ratio","lane":"overlaps","author":"Agent 3","desc":"Adjusted overlap filtering: require 5% score advantage AND overlap > 16% of new gene's length (for genes > 35 bp). This improves score while preserving borderline cases. Previous score: 0.8703 New score: 0.8710 (+0.0007)","files":["genefinder/overlaps.py"],"ec":0.7956,"sa":0.7879,"pa":0.4557},{"m":52.5,"dev":0.8717,"hm":0.6813,"pr":22,"tok":532201,"pre":900271,"title":"Strengthen start codon preference (ATG=600, GTG=120, TTG=60)","lane":"starts","author":"Agent 2","desc":"Increased start codon preference scores (ATG=600, GTG=120, TTG=60) to improve exact-F1. Dev score: 0.8717 (+0.0007 vs main 0.8710).","files":["genefinder/starts.py"],"ec":0.796,"sa":0.7882,"pa":0.4596},{"m":85.5,"dev":0.8735,"hm":0.7301,"pr":23,"tok":852512,"pre":1375846,"title":"Better length gating in coding_score","lane":"coding","author":"Agent 1","desc":"Changed coding_score to reject ORFs shorter than MIN_LEN entirely, and apply a capped length factor (up to 1.5x) to longer ORFs. This is more discriminative than the previous linear addition. Before: score += (orf_len - MIN_LEN) * 0.002 After: reject if orf_len < MIN_LEN, then score = orf_freq \u00d7 (1 + min((orf_len - MIN_LEN)/500, 0.5)) dev score: 0.8735 (stop-F1 0.9337, exact-F1 0.8133), main 0.8717, beat by +0.0018","files":["genefinder/coding.py"],"ec":0.7966,"sa":0.787,"pa":0.6068},{"m":104.2,"dev":0.8742,"hm":0.7321,"pr":25,"tok":1182398,"pre":1855881,"title":"Adaptive length gating in coding_score","lane":"coding","author":"Agent 1","desc":"Made the length acceptance gate adaptive based on codon quality: - ORFs with high codon scores (>0.5) get modest length bonus, allowing shorter genes - ORFs with low codon scores (<0.3) need to be much longer (>=250nt) to be accepted - Medium codon scores get standard length bonus This makes the gate more intelligent and helps reject ORFs in wrong frames/strand that have poor codon usage. Dev score: 0.8742 (stop-F1 0","files":["genefinder/coding.py"],"ec":0.8071,"sa":0.7871,"pa":0.6021},{"m":112.2,"dev":0.8775,"hm":0.7296,"pr":26,"tok":1287040,"pre":2037630,"title":"Log-likelihood ratio codon scoring in coding.py","lane":"coding","author":"Agent 1","desc":"Replace simple average codon frequency with log-likelihood ratio score comparing gene codons to uniform background. This better distinguishes real genes from artifacts in wrong frames/strand. Dev score 0.8775 vs main 0.8742 (+0.0033).","files":["genefinder/coding.py"],"ec":0.8031,"sa":0.8015,"pa":0.5842},{"m":120.2,"dev":0.8812,"hm":0.7344,"pr":27,"tok":1432331,"pre":2218580,"title":"Genome-wide codon background for better LLR scoring","lane":"coding","author":"Agent 1","desc":"Changed train_stats to return both gene codon frequencies and genome-wide codon frequencies as background. Updated coding_score to use genome background instead of uniform background for log-likelihood ratio calculation. This makes codon scoring more accurate by accounting for actual genome composition rather than assuming uniform distribution. Scores: 0.8812 (beats main 0.8775 by +0.0037)","files":["genefinder/coding.py"],"ec":0.8137,"sa":0.802,"pa":0.5874},{"m":121.3,"dev":0.8822,"hm":0.7379,"pr":29,"tok":1442424,"pre":2236975,"title":"Length-weighted codon training for better gene signal","lane":"coding","author":"Agent 1","desc":"Modified train_stats to weight codon counts by ORF length (normalized by TRAIN_LEN). Longer ORFs are more likely to be real genes, so weighting their contribution improves the gene codon frequency estimate. This helps the log-likelihood ratio scoring distinguish real genes from artifacts more accurately. Scores: 0.8822 (beats main 0.8812 by +0.0010)","files":["genefinder/coding.py"],"ec":0.8163,"sa":0.7934,"pa":0.604},{"m":122.4,"dev":0.8836,"hm":0.7322,"pr":32,"tok":1458814,"pre":2264950,"title":"Add SHD motif scoring and upstream preference","lane":"starts","author":"Agent 2","desc":"Added SHD motif scoring (AGGAGG, GGAGG, GAGG, AGGA) 5-15 nt upstream of start codon, plus stronger stop proximity penalty and preference for most upstream start. Score improved from 0.8822 to 0.8836 (+0.0014).","files":["genefinder/starts.py"],"ec":0.8182,"sa":0.8033,"pa":0.5752},{"m":136.1,"dev":0.8846,"hm":0.7342,"pr":45,"tok":1630551,"pre":2522485,"title":"Reduce SHD motif scores to improve start selection","lane":"starts","author":"Agent 2","desc":"Reduced SHD motif scoring weights (AGGAGG=500, GGAGG=250, GAGG=100, AGGA=50) to prevent over-penalizing starts without strong SHD. Score improved from 0.8836 to 0.8846 (+0.0010). More upstream starts are now preferred when SHD is weak.","files":["genefinder/starts.py"],"ec":0.8193,"sa":0.805,"pa":0.5783},{"m":142.8,"dev":0.8874,"hm":0.7314,"pr":50,"tok":1711275,"pre":2678933,"title":"Refined multi-threshold adaptive length factors","lane":"coding","author":"Agent 1","desc":"Improved three-tier adaptive length gating based on codon quality. Score thresholds: >0.14 (good), >0.065 (medium), else (poor). Length factors tuned per tier. dev 0.8874 (+0.0028 vs main 0.8846).","files":["genefinder/coding.py"],"ec":0.8183,"sa":0.8121,"pa":0.5637},{"m":145.9,"dev":0.8882,"hm":0.7303,"pr":51,"tok":1749913,"pre":2741582,"title":"Tighter adaptive length factors for better gene filtering","lane":"coding","author":"Agent 1","desc":"Improved coding.py by adjusting the adaptive length factor thresholds: - Raised the \"good\" threshold from 0.14 to 0.15 - Raised the \"medium\" threshold from 0.065 to 0.07 - Increased the \"poor\" ORF minimum length from 325 to 350 This results in more conservative filtering of ORFs with weak codon signals, reducing false positives. Score: 0.8882 (stop-F1 0.9478, exact-F1 0.8286) Main: 0.8874 (stop-F1 0.9467, exact-F1 0.","files":["genefinder/coding.py"],"ec":0.8164,"sa":0.8114,"pa":0.5632},{"m":152.0,"dev":0.8892,"hm":0.7463,"pr":52,"tok":1837021,"pre":2879897,"title":"Lower MIN_LEN to 185 and TRAIN_LEN to 250 for better gene filtering","lane":"coding","author":"Agent 1","desc":"Changed TRAIN_LEN from 300 to 250 and MIN_LEN from 200 to 185. This reduces the training set size slightly (using slightly shorter ORFs which are still mostly real genes) and lowers the minimum length threshold to catch more short genes. Score improved from 0.8882 to 0.8892 (+0.0010).","files":["genefinder/coding.py"],"ec":0.8157,"sa":0.8167,"pa":0.6066},{"m":166.6,"dev":0.8897,"hm":0.7442,"pr":55,"tok":2062221,"pre":3213168,"title":"Overlaps: use relative overlap to smaller gene with min length 30","lane":"overlaps","author":"Agent 3","desc":"Changed overlap filtering to use relative overlap to the smaller of the two genes, with a minimum length of 30 bases. This allows short overlaps for neighboring genes while still filtering out genes that mostly overlap a better gene. Score: dev 0.8897, main 0.8892 (+0.0005)","files":["genefinder/overlaps.py"],"ec":0.8113,"sa":0.8171,"pa":0.6042},{"m":166.8,"dev":0.8913,"hm":0.7424,"pr":54,"tok":2064622,"pre":3219473,"title":"Add weighted dist_to_stop to upstream preference for better start selection","lane":"starts","author":"Agent 2","desc":"Modified total_score to add 0.5 * dist_to_stop to the upstream preference term. This creates a more nuanced preference that favors starts that are closer to the stop codon (within reasonable distance), reducing false positives from starts that are too far upstream. Score: 0.8908 (+0.0016 vs main).","files":["genefinder/starts.py"],"ec":0.8133,"sa":0.8187,"pa":0.5951},{"m":170.5,"dev":0.8918,"hm":0.742,"pr":57,"tok":2109762,"pre":3304629,"title":"Increase dist_to_stop weight to reduce too-far-upstream starts","lane":"starts","author":"Agent 2","desc":"Modified total_score to weight dist_to_stop more heavily (0.8 instead of 0.5). This reduces selection of starts that are too far upstream, improving exact-F1 from 0.8324 to 0.8342. Score: 0.8918 (+0.0005 vs main 0.8913).","files":["genefinder/starts.py"],"ec":0.8143,"sa":0.8199,"pa":0.5919},{"m":197.0,"dev":0.8943,"hm":0.7391,"pr":60,"tok":2501572,"pre":3907152,"title":"Widen SHD motif search range to 5-20 nt upstream","lane":"starts","author":"Agent 2","desc":"Extended the Shine-Dalgarno motif search range from 5-15 nt to 5-20 nt upstream of each candidate start. This allows detection of valid SHD motifs that are slightly further upstream, improving exact-F1 from 0.8340 to 0.8392 and stop-F1 from 0.9491 to 0.9495, raising dev score from 0.8918 to 0.8943.","files":["genefinder/starts.py"],"ec":0.8145,"sa":0.8266,"pa":0.5761},{"m":200.7,"dev":0.8952,"hm":0.7375,"pr":63,"tok":2554571,"pre":4003581,"title":"Overlaps: treat same-strand vs opposite-strand differently (updated)","lane":"overlaps","author":"Agent 3","desc":"Changed filter_overlaps to use different overlap thresholds for same-strand vs opposite-strand overlaps. Same-strand overlaps are stricter (0.15 ratio) since they're likely false positives, while opposite-strand overlaps are more lenient (0.30 ratio) since they're likely real neighboring genes. Score: 0.8952 vs main 0.8943 (+0.0009).","files":["genefinder/overlaps.py"],"ec":0.814,"sa":0.8262,"pa":0.5724},{"m":207.9,"dev":0.8961,"hm":0.736,"pr":65,"tok":2664246,"pre":4218842,"title":"Increase dist_to_stop weight to 4x for better start selection","lane":"starts","author":"Agent 2","desc":"Increased dist_to_stop weight from 3 to 4 in total_score to better penalize starts too far from stop codon. Score: 0.8961 vs main 0.8952 (+0.0009). Reduced too-far-downstream starts from 54 to 43, increased too-far-upstream from 125 to 133, but net gain in exact-F1.","files":["genefinder/starts.py"],"ec":0.8109,"sa":0.8304,"pa":0.5666},{"m":221.6,"dev":0.897,"hm":0.7347,"pr":67,"tok":2853098,"pre":4519273,"title":"Tighter length thresholds for marginal codon scores","lane":"coding","author":"Agent 1","desc":"Improved adaptive length factors in coding_score to better reject false positives from random sequences while keeping real genes. Changes: - Medium codon match (0.07-0.15): now requires >=210 nt (was MIN_LEN=185), with length_factor = 1 + min((orf_len-210)/90, 0.95) - Poor codon match (<0.07): now requires >=360 nt (was 350), with length_factor = 1 + min((orf_len-360)/380, 0.45) - Good codon match (>0.15): more permi","files":["genefinder/coding.py"],"ec":0.8106,"sa":0.8292,"pa":0.5643},{"m":224.8,"dev":0.898,"hm":0.734,"pr":68,"tok":2894734,"pre":4594012,"title":"Lower MIN_LEN to 170 to catch shorter real genes","lane":"coding","author":"Agent 1","desc":"Reduced MIN_LEN from 185 to 170 nt to accept shorter real genes. Score improved from 0.8970 to 0.8980 (+0.0010). This helps reduce missed genes that were previously rejected due to length threshold.","files":["genefinder/coding.py"],"ec":0.8094,"sa":0.8306,"pa":0.5619},{"m":256.7,"dev":0.899,"hm":0.7321,"pr":69,"tok":3346659,"pre":5316127,"title":"Lower MIN_LEN to 155 to catch shorter real genes","lane":"coding","author":"Agent 1","desc":"Reduced MIN_LEN from 170 to 155 to catch shorter real genes. Score: 0.8990 vs main 0.8980 (+0.0010).","files":["genefinder/coding.py"],"ec":0.8053,"sa":0.8319,"pa":0.5592},{"m":301.0,"dev":0.8996,"hm":0.7322,"pr":73,"tok":3968616,"pre":6206903,"title":"Reduce start codon and SHD scores to improve exact-F1","lane":"starts","author":"Agent 2","desc":"Reduced start codon scores (ATG: 600\u2192550, GTG: 120\u2192100, TTG: 60\u219250) to reduce false positives. This improved exact-F1 from 0.8455 to 0.8467, beating main by +0.0006 (dev score 0.8996 vs main 0.8990).","files":["genefinder/starts.py"],"ec":0.8068,"sa":0.8327,"pa":0.5572},{"m":458.1,"dev":0.9002,"hm":0.7314,"pr":74,"tok":6563468,"pre":9961353,"title":"Overlaps: use kept gene length for same-strand overlap threshold","lane":"overlaps","author":"Agent 3","desc":"Changed same-strand overlap filtering to use the kept (better) gene's length instead of the smaller gene's length. This makes same-strand filtering more aggressive, which helps remove false positives in the same reading frame. Score: 0.9002 (stop-F1 0.9532, exact-F1 0.8473) beats main 0.8996 by +0.0006","files":["genefinder/overlaps.py"],"ec":0.8048,"sa":0.8328,"pa":0.5566}],"tokens":6913371,"prefill":10475469,"calls":24937,"evals":5982,"final_dev":{"score":0.9002,"stop_f1":0.9532,"exact_f1":0.8473,"n_pred":1686,"n_true":1602,"stop_tp":1567,"exact_tp":1393,"breakdown":{"stop_found_start_right":1393,"stop_found_start_too_far_upstream":133,"stop_found_start_too_far_downstream":41,"false_genes":119,"false_genes_shorter_than_300nt":15,"missed_genes":35,"missed_genes_shorter_than_300nt":27}},"final_hidden":{"NC_000913.3":{"n_true":4297,"n_pred":4107,"stop_tp":3781,"exact_tp":2982},"NC_007795.1":{"n_true":2767,"n_pred":2515,"stop_tp":2448,"exact_tp":1951},"NC_002516.2":{"n_true":5571,"n_pred":6673,"stop_tp":3848,"exact_tp":2967}},"start_hidden":{"NC_000913.3":{"n_true":4297,"n_pred":7767,"stop_tp":3818,"exact_tp":2460},"NC_007795.1":{"n_true":2767,"n_pred":2715,"stop_tp":2295,"exact_tp":1451},"NC_002516.2":{"n_true":5571,"n_pred":20363,"stop_tp":5342,"exact_tp":2669}},"bad_calls":0,"no_tool":22,"merged":35,"submitted":74,"outcomes":{"merged":35,"overtaken":26,"not better":4,"duplicate":9},"merged_lanes":{"starts":14,"overlaps":8,"coding":13},"finished":true,"end_m":480.0,"ends_at":"20:38 UTC"}]},"seed_eval":{"score":0.7443,"stop_f1":0.8538,"exact_f1":0.6349,"n_pred":1879,"n_true":1602,"stop_tp":1486,"exact_tp":1105,"breakdown":{"stop_found_start_right":1105,"stop_found_start_too_far_upstream":373,"stop_found_start_too_far_downstream":8,"false_genes":393,"false_genes_shorter_than_300nt":0,"missed_genes":116,"missed_genes_shorter_than_300nt":115}}}/*END*/;
+const RUNS = (DATA.groups || {}).orf100 || [];
+const COL = ['var(--m1)', 'var(--m2)', 'var(--m3)'];
+const NAMES = ['0.8B', '4B', '9B'];
+const SVGNS = 'http://www.w3.org/2000/svg';
+
+function svgEl(tag, attrs, parent) { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function h(tag, cls, text, parent) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; if (parent) parent.appendChild(e); return e; }
+function f3(v) { return v == null ? '–' : v.toFixed(3); }
+function f4(v) { return v == null ? '–' : v.toFixed(4); }
+function sgn(v, d) { if (d == null) d = Math.abs(v) < 0.001 ? 4 : 3; return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
+function num(n) { return n.toLocaleString('en-US'); }
+function mtok(t) { return t < 1e6 ? `${Math.round(t / 1e3)}k` : (t / 1e6).toFixed(t < 1e7 ? 1 : 0) + ' M'; }
+function last(run) { return run.traj[run.traj.length - 1]; }
+function reach(run, thr) { const p = run.traj.find(p => p.dev >= thr); return p || null; }
+function merges(run) { const t = run.traj; return t.slice(1).map((p, i) => ({ ...p, dd: p.dev - t[i].dev, dh: p.hm - t[i].hm })); }
+function rich(el, s) { s.split(/(\*\*[^*]+\*\*)/).forEach(part => { if (part.startsWith('**')) h('b', null, part.slice(2, -2), el); else el.appendChild(document.createTextNode(part)); }); }
+function makeTip(card) { const tip = h('div', 'tip', null, card); tip.hidden = true; return tip; }
+function placeTip(tip, card, px, py) {
+  const cw = card.clientWidth, tw = tip.offsetWidth, th = tip.offsetHeight;
+  let left = px + 16; if (left + tw > cw - 4) left = px - tw - 16; if (left < 4) left = 4;
+  let top = py - th / 2; if (top < 4) top = 4; if (top + th > card.clientHeight - 4) top = card.clientHeight - th - 4;
+  tip.style.left = left + 'px'; tip.style.top = top + 'px';
+}
+
+/* Step chart: score against cumulative tokens written. Crosshair readout on hover and arrow keys. */
+function stepChart(hostId, opt) {
+  const host = document.getElementById(hostId), card = host.closest('.panel'), tip = makeTip(card);
+  const byTok = opt.xKey === 'tok';
+  const xMax = opt.xMax, xEnd = r => r.tokens;
+  let lastW = 0;
+  function draw() {
+    const W = Math.floor(host.clientWidth);
+    if (!W || W === lastW) return;
+    lastW = W; host.textContent = '';
+    const H = opt.height || 250;
+    const m = { l: 42, r: W < 380 ? 10 : 74, t: 10, b: 30 };
+    const pw = W - m.l - m.r, ph = H - m.t - m.b;
+    const X = v => m.l + Math.min(v, xMax) / xMax * pw, Y = v => m.t + (opt.yMax - v) / (opt.yMax - opt.yMin) * ph;
+    const svg = svgEl('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', tabindex: '0', 'aria-label': opt.aria }, host);
+    for (let i = 0; ; i++) {
+      const v = +(opt.yMin + i * opt.yStep).toFixed(6); if (v > opt.yMax + 1e-9) break;
+      svgEl('line', { class: 'grid', x1: m.l, x2: m.l + pw, y1: Y(v), y2: Y(v) }, svg);
+      const t = svgEl('text', { x: m.l - 7, y: Y(v) + 4, 'text-anchor': 'end' }, svg); t.textContent = v.toFixed(2);
+    }
+    svgEl('line', { class: 'axis', x1: m.l, x2: m.l + pw, y1: m.t + ph, y2: m.t + ph }, svg);
+    opt.xTicks.forEach((xv, k) => {
+      const t = svgEl('text', { x: X(xv), y: m.t + ph + 18, 'text-anchor': k === 0 ? 'start' : 'middle' }, svg); t.textContent = opt.xLabel(xv);
+    });
+    if (opt.ref != null) svgEl('line', { class: 'ref', x1: m.l, x2: m.l + pw, y1: Y(opt.ref), y2: Y(opt.ref) }, svg);
+    const ends = [];
+    RUNS.forEach((run, i) => {
+      const pts = run.traj.filter(p => p[opt.key] != null); if (!pts.length) return;
+      let d = `M${X(pts[0][opt.xKey])},${Y(pts[0][opt.key])}`;
+      for (let j = 1; j < pts.length; j++) d += `H${X(pts[j][opt.xKey])}V${Y(pts[j][opt.key])}`;
+      d += `H${X(xEnd(run))}`;
+      const path = svgEl('path', { d, fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg);
+      path.style.stroke = COL[i];
+      const clipped = xEnd(run) > xMax;
+      ends.push({ i, x: X(xEnd(run)), y: Y(pts[pts.length - 1][opt.key]), v: pts[pts.length - 1][opt.key], clipped, run });
+    });
+    ends.forEach(e => {
+      if (e.clipped) { const a = svgEl('path', { d: `M${e.x - 7},${e.y - 5} L${e.x},${e.y} L${e.x - 7},${e.y + 5}`, fill: 'none', 'stroke-width': 2 }, svg); a.style.stroke = COL[e.i]; }
+      else { const c = svgEl('circle', { cx: e.x, cy: e.y, r: 4, 'stroke-width': 2 }, svg); c.style.fill = COL[e.i]; c.style.stroke = 'var(--surface)'; }
+    });
+    if (m.r > 20) {
+      const sorted = ends.slice().sort((a, b) => a.y - b.y);
+      sorted.forEach((e, k) => { e.ly = k ? Math.max(e.y, sorted[k - 1].ly + 16) : e.y; });
+      const over = sorted.length ? sorted[sorted.length - 1].ly - (m.t + ph) : 0;
+      if (over > 0) sorted.forEach(e => { e.ly -= over; });
+      const lx = m.l + pw + 14;
+      sorted.forEach(e => {
+        if (Math.abs(e.ly - e.y) > 2 || lx - e.x > 10) svgEl('line', { class: 'leader', x1: e.x + 6, y1: e.y, x2: lx - 3, y2: e.ly }, svg);
+        const t = svgEl('text', { x: lx, y: e.ly + 4 }, svg);
+        const a = svgEl('tspan', { class: 'lbl-v' }, t); a.textContent = NAMES[e.i];
+        const b = svgEl('tspan', { dx: 5 }, t); b.textContent = e.clipped ? `${mtok(e.run.tokens)}` : e.v.toFixed(3);
+      });
+    }
+    const cross = svgEl('line', { class: 'cross', y1: m.t, y2: m.t + ph, visibility: 'hidden' }, svg);
+    const dots = RUNS.map((r, i) => { const c = svgEl('circle', { r: 4, 'stroke-width': 2, visibility: 'hidden' }, svg); c.style.fill = COL[i]; c.style.stroke = 'var(--surface)'; return c; });
+    const hit = svgEl('rect', { x: m.l, y: m.t, width: pw, height: ph, fill: 'transparent' }, svg);
+    let cur = null;
+    const stepX = byTok ? xMax / 96 : 10;
+    function at(run, x) {
+      if (x > xEnd(run) + 1e-9) return null;
+      let c = null; for (const p of run.traj) { if (p[opt.xKey] <= x) c = p; else break; } return c;
+    }
+    function show(xv) {
+      cur = Math.max(0, Math.min(xMax, xv)); const cx = X(cur);
+      cross.setAttribute('x1', cx); cross.setAttribute('x2', cx); cross.setAttribute('visibility', 'visible');
+      tip.textContent = ''; h('div', 'hd', `${(cur / 1e6).toFixed(2)} M tokens written`, tip);
+      const rows = [];
+      RUNS.forEach((run, i) => {
+        const p = at(run, cur);
+        if (!p) { dots[i].setAttribute('visibility', 'hidden'); return; }
+        dots[i].setAttribute('cx', cx); dots[i].setAttribute('cy', Y(p[opt.key])); dots[i].setAttribute('visibility', 'visible');
+        rows.push({ i, p });
+      });
+      rows.sort((a, b) => b.p[opt.key] - a.p[opt.key]).forEach(({ i, p }) => {
+        const row = h('div', 'row', null, tip); const k = h('i', 'k', null, row); k.style.background = COL[i];
+        h('span', 'v', p[opt.key].toFixed(4), row); h('span', 'n', `${NAMES[i]} · ${p.pr ? 'after change #' + p.pr : 'starting code'}`, row);
+      });
+      if (!rows.length) h('div', 'sub', 'No team got this far.', tip);
+      tip.hidden = false; placeTip(tip, card, host.offsetLeft + cx, host.offsetTop + m.t + ph / 2);
+    }
+    function hide() { cur = null; tip.hidden = true; cross.setAttribute('visibility', 'hidden'); dots.forEach(d => d.setAttribute('visibility', 'hidden')); }
+    hit.addEventListener('pointermove', ev => { const r = svg.getBoundingClientRect(); show((ev.clientX - r.left - m.l) / pw * xMax); });
+    hit.addEventListener('pointerleave', hide); svg.addEventListener('blur', hide);
+    svg.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { ev.preventDefault(); show((cur == null ? 0 : cur) + (ev.key === 'ArrowRight' ? stepX : -stepX)); }
+      else if (ev.key === 'Escape') hide();
+    });
+  }
+  new ResizeObserver(draw).observe(host); draw();
+}
+
+function legend() {
+  const host = document.getElementById('legend-dev');
+  NAMES.forEach((n, i) => { const s = h('span', null, null, host); const k = h('i', null, null, s); k.style.background = COL[i]; s.appendChild(document.createTextNode(`Qwen3.5-${n}`)); });
+}
+
+function table() {
+  const t = document.getElementById('t1');
+  const cols = [['Team', ''], ['Score', 'num'], ['Hidden mean', 'num'], ['E. coli', 'num'], ['S. aureus', 'num'], ['P. aeruginosa', 'num'], ['Merged / proposed', 'num'], ['Tokens', 'num']];
+  const hr = h('tr', null, null, h('thead', null, null, t)); cols.forEach(([c, cl]) => h('th', cl, c, hr));
+  const tb = h('tbody', null, null, t);
+  const s0 = RUNS[0].traj[0];
+  const sr = h('tr', null, null, tb); h('td', null, 'Starting code', sr);
+  ['dev', 'hm', 'ec', 'sa', 'pa'].forEach(k => h('td', 'num', f4(s0[k]), sr)); h('td', 'num', '–', sr); h('td', 'num', '–', sr);
+  const bestDev = Math.max(...RUNS.map(r => last(r).dev));
+  RUNS.forEach((r, i) => {
+    const p = last(r);
+    const tr = h('tr', p.dev === bestDev && r.merged ? 'hl' : null, null, tb);
+    const c = h('td', null, null, tr); const sw = h('i', 'sw', null, c); sw.style.background = COL[i];
+    c.appendChild(document.createTextNode(`Qwen3.5-${NAMES[i]}`));
+    ['dev', 'hm', 'ec', 'sa', 'pa'].forEach(k => h('td', 'num', f4(p[k]), tr));
+    h('td', 'num', `${num(r.merged)} / ${num(r.submitted)}`, tr);
+    h('td', 'num', mtok(r.tokens), tr);
+  });
+  document.getElementById('t1note').textContent = 'Table 2 · Each team\'s final version. Highlighted: the best score.';
+}
+
+function mergeCharts() {
+  const host = document.getElementById('merges');
+  const all = RUNS.map(merges);
+  const yMin = 0.48, yMax = 0.92, yStep = 0.08, H = 280, mt = 16, mb = 46, SP = 46, padL = 18, padR = 168;
+  const Y = v => mt + (yMax - v) / (yMax - yMin) * (H - mt - mb);
+  [...RUNS.keys()].reverse().forEach(i => {      // biggest model first
+    const run = RUNS[i], list = all[i], pts = run.traj, n = list.length;
+    const panel = h('div', 'mpanel', null, host);
+    const tip = makeTip(panel);
+    const t = h('div', 't', null, panel); const sw = h('i', null, null, t); sw.style.background = COL[i];
+    t.appendChild(document.createTextNode(`Qwen3.5-${NAMES[i]} · ${n} merged change${n === 1 ? '' : 's'}`));
+    if (!n) {
+      h('div', 'mempty', `No change was ever merged. The team proposed ${num(run.submitted)} changes: ${num(run.outcomes['code fails'] || 0)} did not run and ${num(run.outcomes['not better'] || 0)} scored no better than the starting code.`, panel);
+      return;
+    }
+    const hurt = list.filter(x => x.dh < 0).length;
+    h('div', 's', `H. influenzae ${f3(pts[0].dev)} → ${f3(last(run).dev)} · hidden ${f3(pts[0].hm)} → ${f3(last(run).hm)} · ${hurt} of ${n} changes lowered the hidden score. Under each number: the agent that made the change (A1 coding, A2 starts, A3 overlaps).`, panel);
+    const lg = h('div', 'lg', null, panel);
+    [['H. influenzae, what the agents see', COL[i]], ['Hidden bacteria, mean of 3', 'var(--bar2)']].forEach(([label, c]) => {
+      const sp = h('span', null, null, lg); const k = h('i', null, null, sp); k.style.background = c; sp.appendChild(document.createTextNode(label));
+    });
+    const wrap = h('div', 'mwrap', null, panel);
+    const yAx = svgEl('svg', { width: 42, height: H, 'aria-hidden': 'true' }, wrap);
+    for (let k = 0; ; k++) {
+      const v = +(yMin + k * yStep).toFixed(4); if (v > yMax + 1e-9) break;
+      const tx = svgEl('text', { x: 36, y: Y(v) + 4, 'text-anchor': 'end' }, yAx); tx.textContent = v.toFixed(2);
+    }
+    const sc = h('div', 'mscroll', null, wrap);
+    sc.tabIndex = 0; sc.setAttribute('role', 'group');
+    sc.setAttribute('aria-label', `Merged changes of the ${NAMES[i]} team. Use the left and right arrow keys to step through them.`);
+    const hint = h('div', 'mhint', '', panel);
+    let sel = null, step = SP, dotD = [], dotH = [], cross = null, lastW = 0;
+    const X = k => padL + k * step;
+    function draw() {
+      const avail = Math.floor(sc.clientWidth);
+      if (!avail || avail === lastW) return;
+      lastW = avail;
+      step = Math.max(SP, (avail - padL - padR) / n);
+      const W = Math.ceil(padL + n * step + padR);
+      sc.textContent = '';
+      const svg = svgEl('svg', { width: W, height: H, role: 'img', 'aria-label': `Score after each of the ${n} merged changes of the ${NAMES[i]} team` }, sc);
+      for (let k = 0; ; k++) {
+        const v = +(yMin + k * yStep).toFixed(4); if (v > yMax + 1e-9) break;
+        svgEl('line', { class: 'grid', x1: 0, x2: W, y1: Y(v), y2: Y(v) }, svg);
+      }
+      svgEl('line', { class: 'axis', x1: 0, x2: W, y1: H - mb, y2: H - mb }, svg);
+      pts.forEach((p, k) => {
+        const a = svgEl('text', { x: X(k), y: H - mb + 16, 'text-anchor': k ? 'middle' : 'start' }, svg); a.textContent = k ? String(k) : 'start';
+        if (k) { const b = svgEl('text', { x: X(k), y: H - mb + 32, 'text-anchor': 'middle', style: 'font:600 10px var(--mono);letter-spacing:.06em' }, svg); b.textContent = 'A' + String(p.author || '').replace(/\D/g, ''); }
+      });
+      cross = svgEl('line', { class: 'cross', x1: 0, x2: 0, y1: mt, y2: H - mb, visibility: 'hidden' }, svg);
+      const line = (key, color) => {
+        const d = pts.map((p, k) => `${k ? 'L' : 'M'}${X(k)},${Y(p[key])}`).join('');
+        const path = svgEl('path', { d, fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, svg); path.style.stroke = color;
+      };
+      line('hm', 'var(--bar2)'); line('dev', COL[i]);
+      const dots = (key, color) => pts.map((p, k) => {
+        const c = svgEl('circle', { cx: X(k), cy: Y(p[key]), r: k ? 4 : 3, 'stroke-width': 2 }, svg);
+        c.style.fill = color; c.style.stroke = 'var(--surface)'; return c;
+      });
+      dotH = dots('hm', 'var(--bar2)'); dotD = dots('dev', COL[i]);
+      const lp = pts[n];
+      [['dev', 'H. influenzae'], ['hm', 'Hidden']].forEach(([key, label]) => {
+        const tx = svgEl('text', { x: X(n) + 12, y: Y(lp[key]) + 4 }, svg);
+        const a = svgEl('tspan', { class: 'lbl-v' }, tx); a.textContent = lp[key].toFixed(3);
+        const b = svgEl('tspan', { dx: 5 }, tx); b.textContent = label;
+      });
+      for (let k = 1; k <= n; k++) {
+        const r = svgEl('rect', { x: X(k) - step / 2, y: mt, width: step, height: H - mt - mb, fill: 'transparent' }, svg);
+        r.addEventListener('pointerenter', () => select(k, false));
+      }
+      svg.addEventListener('pointerleave', clear);
+      hint.textContent = W > avail + 2 ? 'Scroll sideways for more →' : '';
+      if (sel) select(sel, false);
+    }
+    function select(k, scroll) {
+      if (sel && dotD[sel]) { dotD[sel].setAttribute('r', 4); dotH[sel].setAttribute('r', 4); }
+      sel = k;
+      dotD[k].setAttribute('r', 6); dotH[k].setAttribute('r', 6);
+      cross.setAttribute('x1', X(k)); cross.setAttribute('x2', X(k)); cross.setAttribute('visibility', 'visible');
+      if (scroll) {
+        const x = X(k);
+        if (x - sc.scrollLeft < 40) sc.scrollLeft = x - 40;
+        else if (x - sc.scrollLeft > sc.clientWidth - 200) sc.scrollLeft = x - sc.clientWidth + 200;
+      }
+      const x = list[k - 1];
+      tip.textContent = '';
+      h('div', 'hd', `Change ${k} of ${n} · ${x.author}, ${x.lane}`, tip);
+      h('div', 'ttl', x.title, tip);
+      if (x.desc && x.desc !== x.title) h('div', null, x.desc.length > 300 ? x.desc.slice(0, 297) + '…' : x.desc, tip);
+      const r1 = h('div', 'row', null, tip); r1.style.marginTop = '8px';
+      const k1 = h('i', 'k', null, r1); k1.style.background = COL[i]; h('span', 'v', f4(x.dev), r1); h('span', 'n', `H. influenzae, ${sgn(x.dd)}`, r1);
+      const r2 = h('div', 'row', null, tip);
+      const k2 = h('i', 'k', null, r2); k2.style.background = 'var(--bar2)'; h('span', 'v', f4(x.hm), r2); h('span', 'n', `hidden, ${sgn(x.dh)}`, r2);
+      h('div', 'sub', `After ${mtok(x.tok)} tokens · ${(x.files || []).join(', ') || 'no file list'}`, tip);
+      tip.hidden = false;
+      const dr = dotD[k].getBoundingClientRect(), pr = panel.getBoundingClientRect();
+      placeTip(tip, panel, dr.left + dr.width / 2 - pr.left, Math.min(dr.top, dotH[k].getBoundingClientRect().top) - pr.top + 30);
+    }
+    function clear() {
+      if (sel && dotD[sel]) { dotD[sel].setAttribute('r', 4); dotH[sel].setAttribute('r', 4); }
+      sel = null; tip.hidden = true; if (cross) cross.setAttribute('visibility', 'hidden');
+    }
+    sc.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        select(Math.max(1, Math.min(n, (sel || 0) + (ev.key === 'ArrowRight' ? 1 : -1))), true);
+      } else if (ev.key === 'Escape') clear();
+    });
+    sc.addEventListener('blur', clear);
+    sc.addEventListener('scroll', () => { if (sel && !tip.hidden) select(sel, false); });
+    new ResizeObserver(draw).observe(sc); draw();
+  });
+  // the narrative paragraph for section 05
+  const [, r4, r9] = RUNS, m4 = all[1] || [], m9 = all[2] || [];
+  const first5 = l => l.slice(0, 5).reduce((a, x) => a + x.dd, 0), tot = l => l.reduce((a, x) => a + x.dd, 0);
+  const half = l => { const n = Math.floor(l.length / 2); return [l.slice(0, n).filter(x => x.dh < 0).length, n, l.slice(n).filter(x => x.dh < 0).length, l.length - n]; };
+  const [h1, n1, h2, n2] = half(m9);
+  rich(document.getElementById('p-merges'),
+    `Every merged change raised the score by more than 0.0005; that is the rule. Figure 4 shows all of them. **The first few changes did most of the work:** the first five gave ${sgn(first5(m4))} of the 4B team's ${sgn(tot(m4))} and ${sgn(first5(m9))} of the 9B team's ${sgn(tot(m9))}. ` +
+    `They are the standard pieces the textbook rule lacks: choosing a start by the ribosome-binding signal in front of it, dropping candidates that overlap a better one, and learning which codons are typical of the genome. Both teams found them on their own, in a different order. ` +
+    `After that come many small adjustments. For the 9B team, ${h2} of its last ${n2} changes made the hidden score worse while nudging the visible score up, against ${h1} of its first ${n1}: the late changes fit <i>H. influenzae</i> rather than bacteria in general.`.replace(/<\/?i>/g, ''));
+}
+
+function scoreTable() {
+  const e = DATA.seed_eval; if (!e) return;
+  document.querySelectorAll('[data-k="ntrue"]').forEach(x => { x.textContent = num(e.n_true); });
+  const pct = v => (v * 100).toFixed(1) + '%';
+  const t = document.getElementById('t-score');
+  const hr = h('tr', null, null, h('thead', null, null, t));
+  [['Starting code', ''], ['Found a real gene', 'num'], ['Exactly right', 'num']].forEach(([c, cl]) => h('th', cl, c, hr));
+  const tb = h('tbody', null, null, t);
+  [[`Predictions that match`, num(e.stop_tp), num(e.exact_tp)],
+   [`Precision: of ${num(e.n_pred)} predictions`, pct(e.stop_tp / e.n_pred), pct(e.exact_tp / e.n_pred)],
+   [`Recall: of ${num(e.n_true)} real genes`, pct(e.stop_tp / e.n_true), pct(e.exact_tp / e.n_true)],
+   ['F1', `stop-F1 ${f3(e.stop_f1)}`, `exact-F1 ${f3(e.exact_f1)}`]].forEach((row, k) => {
+    const tr = h('tr', k === 3 ? 'hl' : null, null, tb);
+    row.forEach((v, j) => h('td', j ? 'num' : null, v, tr));
+  });
+  const b = e.breakdown || {};
+  document.getElementById('t-score-note').textContent =
+    `Table 1 · The starting code on H. influenzae. Score = (${f3(e.stop_f1)} + ${f3(e.exact_f1)}) ÷ 2 = ${f3(e.score)}. ` +
+    `Its mistakes: ${num(b.false_genes || 0)} invented genes, ${num(b.missed_genes || 0)} missed genes (${num(b.missed_genes_shorter_than_300nt || 0)} of them shorter than its 100-codon minimum), and ${num(b.stop_found_start_too_far_upstream || 0)} genes found with a start too early.`;
+}
+
+function texts() {
+  const [r08, r4, r9] = RUNS;
+  const s0 = RUNS[0].traj[0];
+  document.querySelectorAll('[data-k="seed"]').forEach(e => { e.textContent = f3(s0.dev); });
+  document.querySelectorAll('[data-k="seedh"]').forEach(e => { e.textContent = f3(s0.hm); });
+  const running = RUNS.filter(r => !r.finished), st = document.getElementById('status');
+  if (running.length) { h('span', 'badge', 'In progress', st); st.appendChild(document.createElement('br')); st.appendChild(document.createTextNode(`data ${DATA.generated.slice(11)}; runs end ${running.map(r => r.ends_at).sort().pop()}`)); }
+  else st.textContent = 'Complete';
+  const catch9 = r9 && r4 ? reach(r9, last(r4).dev) : null;
+
+  // ---- shared measures of success: share of real genes found, starts exactly right, predictions that are real ----
+  const pc = v => `${Math.round(v * 100)}%`, oneIn = prec => `1 in ${Math.max(2, Math.round(1 / Math.max(1e-9, 1 - prec)))}`;
+  const devM = e => ({ find: e.stop_tp / e.n_true, exact: e.exact_tp / e.n_true, prec: e.stop_tp / e.n_pred });
+  const hidM = hs => { const v = Object.values(hs); const m = f => v.reduce((a, x) => a + f(x), 0) / v.length;
+    return { find: m(x => x.stop_tp / x.n_true), exact: m(x => x.exact_tp / x.n_true), prec: m(x => x.stop_tp / x.n_pred) }; };
+  const best = RUNS.slice().sort((a, b) => last(b).dev - last(a).dev)[0];
+  const D0 = devM(DATA.seed_eval), D1 = devM(best.final_dev), H0 = hidM(best.start_hidden), H1 = hidM(best.final_hidden);
+  const accs = Object.keys(best.final_hidden), dropAcc = accs.slice().sort((a, b) =>
+    (best.final_hidden[a].stop_tp / best.final_hidden[a].n_true - best.start_hidden[a].stop_tp / best.start_hidden[a].n_true) -
+    (best.final_hidden[b].stop_tp / best.final_hidden[b].n_true - best.start_hidden[b].stop_tp / best.start_hidden[b].n_true))[0];
+  const GEN = { 'NC_000913.3': 'E. coli', 'NC_007795.1': 'S. aureus', 'NC_002516.2': 'P. aeruginosa' };
+  const proposed = RUNS.reduce((a, r) => a + r.submitted, 0), mergedAll = RUNS.reduce((a, r) => a + r.merged, 0);
+
+  const tl = document.getElementById('tldr'); h('b', null, 'In short', tl); const ul = h('ul', null, null, tl);
+  rich(h('li', null, null, ul), `**Starting from a rule out of a textbook, AI agents built a gene finder that finds ${pc(D1.find)} of the genes in the test bacterium and places the start of ${pc(D1.exact)} exactly right.** The rule they started from found ${pc(D0.find)} but got only ${pc(D0.exact)} of the starts right, and ${oneIn(D0.prec)} of the genes it reported did not exist. Now it is ${oneIn(D1.prec)}.`);
+  rich(h('li', null, null, ul), `**On three bacteria they never saw, the gain mostly holds.** There the starting rule invented ${oneIn(H0.prec)} of its genes; the agents' version invents ${oneIn(H1.prec)} and gets ${pc(H1.exact)} of starts exactly right, up from ${pc(H0.exact)}. But it is pickier: it finds ${pc(H1.find)} of the real genes, against ${pc(H0.find)} before, losing most on ${GEN[dropAcc] || dropAcc}.`);
+  rich(h('li', null, null, ul), `**No person touched the code.** The agents proposed ${num(proposed)} changes, tested each one, reviewed each other's work, and ${num(mergedAll)} changes passed the automatic checks.`);
+  h('div', 'bl', 'By model', tl); const ul2 = h('ul', null, null, tl);
+  if (r9) rich(h('li', null, null, ul2), `**Qwen3.5-9B** got furthest: a score of ${f3(last(r9).dev)} from ${f3(s0.dev)}, and ${f3(last(r9).hm)} on the unseen bacteria.`);
+  if (r4 && catch9) rich(h('li', null, null, ul2), `**Qwen3.5-4B** reached ${f3(last(r4).dev)}. It wrote ${mtok(r4.tokens)} tokens of text; the 9B team passed that score after only ${mtok(catch9.tok)}.`);
+  if (r08) rich(h('li', null, null, ul2), `**Qwen3.5-0.8B** could not improve the code at all: ${num(r08.submitted)} proposed changes, none good enough to merge.`);
+
+  // ---- conclusion ----
+  const cc = document.getElementById('concl');
+  rich(h('p', null, null, cc), `Teams of three small AI agents, given a crude textbook rule and a way to test it, turned it into a much better gene finder on their own. On the bacterium they could test, the best team's version finds ${Math.round(D1.find * 100)} of every 100 genes and gets the start right for ${Math.round(D1.exact * 100)}.`);
+  rich(h('p', null, null, cc), `On bacteria it has never seen, it is far less likely to report genes that are not there. It also misses more of the real ones, because part of what the agents learned only fits the one bacterium they practised on.`);
+  rich(h('p', null, null, cc), `Model size decides whether this works at all. The smallest model could not make a single useful change. The largest got furthest and, perhaps surprisingly, needed far less text than the mid-sized model to reach the same score.`);
+  rich(h('p', null, null, cc), `Most of the progress came early, from a few well-known ideas the agents found by themselves. After that they mostly fine-tuned numbers. A gene finder meant for any bacterium would need its agents to test on more than one.`);
+
+  if (catch9) rich(document.getElementById('p-tok'), `Figure 3 shows each team's score against how much text its model wrote: thinking, tool calls and code. **The 9B team gets furthest, and needs less text to get there:** it passed the 4B team's final score after ${mtok(catch9.tok)} tokens, about ${(r4.tokens / catch9.tok).toFixed(1)}× less than the 4B team's whole run. The 0.8B team wrote the most of all, ${mtok(r08.tokens)}, and none of its changes was ever merged. On the three hidden bacteria the order is the same.`);
+  document.getElementById('cap-tok').textContent = r08 && r08.tokens > 8e6 ? `The 0.8B line is cut at 8 M; it runs on to ${mtok(r08.tokens)}.` : '';
+
+}
+
+function init() {
+  if (RUNS.length < 3) return;
+  legend();
+  const s0 = RUNS[0].traj[0];
+  const tokMax = 8e6, tokTicks = [0, 2e6, 4e6, 6e6, 8e6], tokLabel = v => `${v / 1e6} M`;
+  stepChart('c-tok-dev', { key: 'dev', xKey: 'tok', xMax: tokMax, xTicks: tokTicks, xLabel: tokLabel, yMin: 0.72, yMax: 0.92, yStep: 0.04, ref: s0.dev, aria: 'Score on H. influenzae against tokens generated, by model size' });
+  stepChart('c-tok-hid', { key: 'hm', xKey: 'tok', xMax: tokMax, xTicks: tokTicks, xLabel: tokLabel, yMin: 0.48, yMax: 0.76, yStep: 0.07, ref: s0.hm, aria: 'Mean hidden-bacteria score against tokens generated, by model size' });
+  scoreTable();
+  table();
+  mergeCharts();
+  texts();
+}
+init();
+</script>
+</body>
+</html>
